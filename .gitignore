@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# CDK / Node
+node_modules/
+cdk.out/
+.cdk.staging/
+*.js
+!jest.config.js
+*.d.ts
+
+# Secrets (never commit)
+.env
+*-key.json
+*credentials*.json
+*.pem
+
+# macOS
+.DS_Store
