@@ -1,0 +1,14 @@
+{
+  "rain": { "prob_max": 30, "amount_in_max": 0.01 },
+  "wind_kt": { "min": 6, "max": 20 },
+  "gust_kt_max": 25,
+  "window_hours": 2,
+
+  "marginal_within": { "wind_kt": 2, "gust_kt": 3, "rain_prob_pct": 10 },
+
+  "score": {
+    "weights": { "warmth": 0.65, "wind_comfort": 0.35 },
+    "warmth_f": { "zero": 45, "full": 65 },
+    "wind_comfort_kt": { "zero_low": 6, "full_low": 8, "full_high": 14, "zero_high": 20 }
+  }
+}

@@ -27,12 +27,14 @@ Code decides pass/fail and the score. The LLM ranks, explains trade-offs and tel
 - **Confidence:** each forecast carries `lead_days = date − as_of`. 4+ days is an outlook, 1–3 days is a plan.
 - **Hours:** each hour starting at or after sunrise and before sunset.
 - **Units:** US units everywhere. Wind in knots, temperature in °F, rain in inches. Ask Open-Meteo for these units directly; don't convert in our code. Put the unit in field names: `wind_kt`, `gust_kt`, `temp_f`, `rain_in`, `rain_prob_pct`, `cloud_pct`.
-- **Two views:** the LLM gets rounded values and compass directions (`wind_dir: "SSE"`). `score_day` uses the unrounded values, so rounding never crosses a limit.
+- **Two views:** the LLM gets rounded values and compass directions (`wind_dir: "SSE"`, or `"calm"` below 3 kt). `score_day` uses the unrounded values, so rounding never crosses a limit.
 - **Times:** local time. Dates are ISO (`2026-12-05`), hours are `HH:MM`.
 
 ## as_of
 
-Every step works from one `as_of` date passed through the agent, never its own clock. The live run defaults it to today; tests and replays pass a fixed date. No function calls `date.today()` except the entry point.
+Every step works from one `as_of` date passed through the agent, never its own clock. The live run defaults it to today; tests and replays pass a fixed date.
+- Only the entry point picks `as_of`, using today in `America/Los_Angeles` (Lambda runs on UTC). No other function reads the clock.
+- The LLM never passes `as_of`. Code binds it into the tools, so the LLM calls `get_weekend_dates()`, `get_forecast(date)` and `score_day(date)`.
 
 ## Agent
 
@@ -49,7 +51,9 @@ Every step works from one `as_of` date passed through the agent, never its own c
 
 ## Testing
 
-- Tests use saved forecast JSON fixtures and a fixed `as_of` date. Never hit the live API in tests.
+- Run: `.venv/bin/pytest -q` from the repo root (setup: `python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt`).
+- Tests use saved forecast JSON fixtures and a fixed `as_of` date. Never hit the live API in tests: `tests/conftest.py` blocks the network for every test.
+- Hand-made days come from `make_day()` in `tests/test_scoring.py`: a warm, dry 12 kt summer day you override hour by hour.
 - `score_day` must be testable without the network: it takes forecast data, not a URL.
 - Run the Python tests (and `npm run build` in `infra/`) before any deploy.
 
@@ -67,4 +71,5 @@ Every step works from one `as_of` date passed through the agent, never its own c
 ## Current state
 
 - Built: step 1. `sailing/forecast.py` (`get_forecast`, `fetch_day`, `parse_day`, `to_compass`) works live. Raw fixtures in `tests/fixtures/`: `openmeteo_2026-12-05.json` (dry, cold, light wind, lead 7) and `openmeteo_2026-11-29.json` (rain 10:00–13:00 splits the day, near-calm, lead 1).
-- Next: step 2, `score_day` plus `config/sailing.json`, with tests. Decide first: the light-wind floor, how light wind scores, and "calm" below ~3 kt.
+- Built: step 2. `config/sailing.json` (6 kt floor, comfort 1 at 8–14 kt), `sailing/scoring.py` (`score_hours`, `score_day`), "calm" below 3 kt in `forecast.py`. 48 tests pass.
+- Next: step 3, `get_weekend_dates`, then wire the tools into the agent loop and read the trace. Decide there: a code check that the final answer's verdicts match `score_day`.

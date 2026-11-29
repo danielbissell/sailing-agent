@@ -105,16 +105,24 @@ Internally it is split so the logic is testable on fixtures: a pure function `sc
 ```json
 {
   "rain": { "prob_max": 30, "amount_in_max": 0.01 },
-  "wind_kt": { "min": 10, "max": 20 },
+  "wind_kt": { "min": 6, "max": 20 },
   "gust_kt_max": 25,
-  "window_hours": 2
+  "window_hours": 2,
+  "marginal_within": { "wind_kt": 2, "gust_kt": 3, "rain_prob_pct": 10 },
+  "score": {
+    "weights": { "warmth": 0.65, "wind_comfort": 0.35 },
+    "warmth_f": { "zero": 45, "full": 65 },
+    "wind_comfort_kt": { "zero_low": 6, "full_low": 8, "full_high": 14, "zero_high": 20 }
+  }
 }
 ```
+
+The wind minimum was 10 kt in the first draft. It is 6 kt because a warm, dry 8 kt day is a good day (decision 1).
 
 Checks run in this order:
 
 1. **Rain matters most.** If it's raining, I'm not going. A window passes only if every hour in it is dry (`rain_prob_pct <= 30` and `rain_in <= 0.01`). If there is no 2-hour dry stretch, the day is "no go".
-2. **Wind and gusts**, checked only inside the dry windows: `wind_kt` between 10 and 20, `gust_kt <= 25`, for every hour in the window.
+2. **Wind and gusts**, checked only inside the dry windows: `wind_kt` between 6 and 20, `gust_kt <= 25`, for every hour in the window.
 3. **Soft score** ranks the days that pass. The best window is the passing 2-hour window with the highest score.
 
 ## Soft score (weights in config)
@@ -124,7 +132,7 @@ score = 0.65 × warmth + 0.35 × wind_comfort
 ```
 
 - **warmth:** 45°F scores 0, 65°F or warmer scores 1, linear in between.
-- **wind_comfort:** 10–14 kt scores 1, falling linearly to 0 at 20 kt.
+- **wind_comfort:** 8–14 kt scores 1. It rises linearly from 0 at 6 kt to 1 at 8 kt, and falls linearly to 0 at 20 kt.
 
 A window's score is the average over its hours. Preference: warm with light wind beats windy and cold.
 
@@ -159,11 +167,16 @@ Even on a bad weekend, still rank the days and say which is least bad.
 
 ## Decisions (2026-11-28)
 
-1. **Light wind is fine.** A warm, dry 8 kt day is a good sailing day, not a fail. So the 10 kt minimum is not a hard limit. The exact floor (if any) and how 8 kt scores in `wind_comfort` get settled in step 2.
+1. **Light wind is fine.** A warm, dry 8 kt day is a good sailing day. Settled 2026-11-29:
+   - The hard floor is 6 kt (below that a keelboat barely moves). With the 2 kt margin, 6–8 kt is `marginal` and 8 kt or more is `go`.
+   - `wind_comfort` is 1 from 8 to 14 kt.
+   - Below 3 kt the LLM view shows `wind_dir: "calm"` instead of a compass point, because direction is noise in near-calm.
 2. **"Near a limit" means `marginal`:** wind within 2 kt of a limit, gusts within 3 kt of 25, or rain probability within 10 points of 30. The margins live in config.
 3. **Which weekend:** if `as_of` is a Friday, use that weekend. If it is a Saturday or Sunday, use next weekend. Otherwise, use the coming weekend.
 4. **The LLM drives; code is only reached through tools.** The pattern is a plain agent loop: the LLM calls a tool, observes the result, decides what to call next, and then writes the final answer. There is no orchestration code outside the tools. Verdicts and scores come from `score_day`. The LLM orders the days by verdict, then score, and may only break near-ties, saying why.
 5. **Forecast source: Open-Meteo `best_match` only**, plus `lead_days` so the agent can say "outlook" or "plan". On demand only, no schedule. (See tool 2.)
+6. **Who sets `as_of`.** Only the entry point (`agent.py`, later the Lambda handler). If no `as_of` is given, it uses today's date in `America/Los_Angeles`, never the server's date: Lambda runs on UTC, and a Friday evening in Seattle is already Saturday in UTC. Tests and replays pass a fixed date.
+7. **The LLM never passes `as_of`.** Code binds it into the tools when it builds them for a run. The LLM sees `get_weekend_dates()` with no arguments and `get_forecast(date)` / `score_day(date)` with only a date. The prompt states the date so the LLM can say "this Saturday", but it cannot change the date the tools use.
 
 ## AWS (step 4)
 
@@ -176,7 +189,7 @@ Even on a bad weekend, still rank the days and say which is least bad.
 
 It's winter, so live data is almost always cold and "no go". Tests need data that also hits the "go" path:
 - **Real summer days** from Open-Meteo's free historical forecast API, saved as fixtures. (Check whether it includes rain probability.)
-- **Hand-made edge cases**, one rule each: warm/dry/12 kt (go), warm/dry/8 kt (light wind is fine), dry morning then rain at 1 pm (morning window), one wet hour mid-day (no 2-hour dry stretch), 19 kt with gusts 23 (marginal), a single gust of 26 (fails).
+- **Hand-made edge cases**, one rule each: warm/dry/12 kt (go), warm/dry/8 kt (light wind is fine), dry morning then rain at 1 pm (morning window), every other hour wet (no 2-hour dry stretch), 19 kt with gusts 23 (marginal), a single gust of 26 (fails).
 - **Real December days**, to test "not a good weekend, here's the least bad day".
 
 ## Later (v2+, not now)

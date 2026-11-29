@@ -30,6 +30,8 @@ FIELDS = {
     "cloud_cover": "cloud_pct",
 }
 
+CALM_KT = 3  # below this, direction is noise: the LLM sees "calm"
+
 COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
            "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
 
@@ -42,7 +44,8 @@ def get_forecast(date: str, as_of: str) -> dict:
         "time": h["time"],
         "wind_kt": round(h["wind_kt"]),
         "gust_kt": round(h["gust_kt"]),
-        "wind_dir": to_compass(h["wind_dir_deg"]),
+        # Decide on the rounded speed the LLM sees, so "3 kt" never shows up as both calm and N.
+        "wind_dir": "calm" if round(h["wind_kt"]) < CALM_KT else to_compass(h["wind_dir_deg"]),
         "temp_f": round(h["temp_f"]),
         "rain_prob_pct": h["rain_prob_pct"],
         "rain_in": round(h["rain_in"], 2),
