@@ -9,6 +9,10 @@ Guardrails: the model only gets the tools passed in, a tool that fails
 returns an error result instead of crashing the loop, and there's a hard
 cap on tool calls. Every call is recorded in `trace` so you can see what
 the agent did.
+
+Optional: pass thinking={"type": "adaptive", "display": "summarized"} to get a
+readable summary of the model's reasoning for each call in `thinking`.
+(The raw chain of thought is never returned; this is a summary.)
 """
 import json
 from dataclasses import dataclass, field
@@ -35,6 +39,7 @@ class AgentResult:
     model_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking: list = field(default_factory=list)  # [{"call": 1, "text": "..."}], only if requested
 
 
 class AgentError(Exception):
@@ -42,12 +47,16 @@ class AgentError(Exception):
 
 
 def run_agent(client, *, model, system, prompt, tools, max_tool_calls=6, max_tokens=16000, effort="medium",
-              output_schema=None):
-    """Run the loop. With output_schema, the final answer is guaranteed to be JSON matching it."""
+              output_schema=None, thinking=None):
+    """Run the loop. With output_schema, the final answer is guaranteed to be JSON matching it.
+
+    thinking=None sends no thinking setting (the model's default), exactly as before.
+    """
     by_name = {t.name: t for t in tools}
     output_config = {"effort": effort}
     if output_schema is not None:
         output_config["format"] = {"type": "json_schema", "schema": output_schema}
+    extra = {"thinking": thinking} if thinking is not None else {}
     messages = [{"role": "user", "content": prompt}]
     result = AgentResult(text="")
     budget_spent = False
@@ -61,10 +70,16 @@ def run_agent(client, *, model, system, prompt, tools, max_tool_calls=6, max_tok
             tools=[t.definition() for t in tools],
             output_config=output_config,
             messages=messages,
+            **extra,
         )
         result.model_calls += 1
         result.input_tokens += response.usage.input_tokens
         result.output_tokens += response.usage.output_tokens
+
+        # Thinking summaries, when display is "summarized" (empty text otherwise).
+        summary = "\n".join(b.thinking for b in response.content if b.type == "thinking" and b.thinking)
+        if summary:
+            result.thinking.append({"call": result.model_calls, "text": summary})
 
         if response.stop_reason == "refusal":
             raise AgentError("the model declined this request")

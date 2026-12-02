@@ -132,6 +132,8 @@ def run(as_of: str | None = None, client=None):
         tools=build_tools(as_of, scores),
         max_tool_calls=10,  # 1 for dates + 3 forecasts + 3 scores = 7 at most
         output_schema=OUTPUT_SCHEMA,
+        # Show a readable summary of the model's reasoning (not the raw chain of thought).
+        thinking={"type": "adaptive", "display": "summarized"},
     )
     answer = json.loads(result.text)
     # After the loop: code checks the LLM's answer against what score_day decided.
@@ -150,6 +152,11 @@ if __name__ == "__main__":
         status = "ok" if step["ok"] else f"ERROR {step['error']}"
         print(f"{i}. {step['tool']}({json.dumps(step['input'])}) -> {status}")
     print(f"\nmodel calls: {result.model_calls}, tokens in/out: {result.input_tokens}/{result.output_tokens}")
+    print("\n=== thinking (summaries) ===")
+    if not result.thinking:
+        print("(the model didn't think on any call, or returned no summary)")
+    for t in result.thinking:
+        print(f"--- model call {t['call']} ---\n{t['text']}")
     print("\n=== answer ===")
     print(json.dumps(answer, indent=2, ensure_ascii=False))
     print("\n=== check ===")
