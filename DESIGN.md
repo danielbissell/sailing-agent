@@ -2,7 +2,7 @@
 
 ## Goal
 
-Answer "Which day this weekend is best for sailing?" for a keelboat on Elliott Bay, Seattle (47.60, -122.36). Rank the coming Friday, Saturday and Sunday. For each day, give a short description of the sailing weather, for example:
+Answer "Which day this weekend is best for sailing?" for a keelboat on Elliott Bay, Seattle (47.60, -122.36). Rank the weekend days left: the coming Friday, Saturday and Sunday, or fewer if asked during the weekend. For each day, give a short description of the sailing weather, for example:
 
 > Wind picks up around 11 at 12–15 kt from the south, dies off by 2. Rain arrives about 1, so go early. Around 50°F.
 
@@ -35,7 +35,7 @@ Tool budget: 1 call for dates + 3 forecasts + 3 scores = 7. Set the cap at about
 
 ### 1. `get_weekend_dates(as_of)`
 
-Returns the Friday, Saturday and Sunday after `as_of`, as ISO dates. Every step works from this one `as_of`, never its own clock, so tests can replay a fixed week.
+Returns the weekend days left from `as_of` (decision 3), each with its day name and ISO date. Every step works from this one `as_of`, never its own clock, so tests can replay a fixed week.
 
 ### 2. `get_forecast(date, as_of)`
 
@@ -50,7 +50,7 @@ We don't call HRRR directly. Past its range it returns nulls, and `best_match` a
 
 **Confidence via `lead_days`.** `lead_days = date − as_of`. The agent uses it to frame each day:
 - 4+ days: an **outlook** ("Saturday looks dry; timing will change").
-- 1–3 days: a **plan** ("go out at 11, back by 2").
+- 0–3 days: a **plan** ("go out at 11, back by 2"). 0 means today.
 
 So asking on Monday gives a rough look at the weekend, and asking Thursday or Friday gives a better one. The agent runs on demand only, with no schedule.
 
@@ -172,7 +172,7 @@ Even on a bad weekend, still rank the days and say which is least bad.
    - `wind_comfort` is 1 from 8 to 14 kt.
    - Below 3 kt the LLM view shows `wind_dir: "calm"` instead of a compass point, because direction is noise in near-calm.
 2. **"Near a limit" means `marginal`:** wind within 2 kt of a limit, gusts within 3 kt of 25, or rain probability within 10 points of 30. The margins live in config.
-3. **Which weekend:** if `as_of` is a Friday, use that weekend. If it is a Saturday or Sunday, use next weekend. Otherwise, use the coming weekend.
+3. **Which days (changed 2026-11-29):** what's left of the weekend. Mon–Thu: the coming Fri, Sat, Sun. Friday: Fri, Sat, Sun. Saturday: Sat, Sun. Sunday: Sunday only. So the ranking can have 1 to 3 days. Today counts with all its daylight hours, including ones that have already passed (see Later: `as_of` with a time).
 4. **The LLM drives; code is only reached through tools.** The pattern is a plain agent loop: the LLM calls a tool, observes the result, decides what to call next, and then writes the final answer. There is no orchestration code outside the tools. Verdicts and scores come from `score_day`. The LLM orders the days by verdict, then score, and may only break near-ties, saying why.
 5. **Forecast source: Open-Meteo `best_match` only**, plus `lead_days` so the agent can say "outlook" or "plan". On demand only, no schedule. (See tool 2.)
 6. **Who sets `as_of`.** Only the entry point (`agent.py`, later the Lambda handler). If no `as_of` is given, it uses today's date in `America/Los_Angeles`, never the server's date: Lambda runs on UTC, and a Friday evening in Seattle is already Saturday in UTC. Tests and replays pass a fixed date.
@@ -199,6 +199,8 @@ It's winter, so live data is almost always cold and "no go". Tests need data tha
 - (b) **Tuning:** review the feedback now and then, and adjust `config/sailing.json` by hand. This keeps the rules explicit and testable, and fits "code decides".
 
 Either way it needs storage and a way to click a thumb, so it breaks "it only answers" and waits for v2.
+
+**`as_of` with a time.** Asked on Saturday at 3 pm, today's morning windows have already passed but still count. A fix: let `as_of` carry a time (`2026-12-05T15:00`) and drop today's hours before it. Still one value from the entry point, still replayable.
 
 ## Build order
 

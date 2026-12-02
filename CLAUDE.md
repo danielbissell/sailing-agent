@@ -1,6 +1,6 @@
 # Sailing Agent
 
-A small AI agent for learning agentic patterns. It answers one question: "Which day this weekend is best for sailing?" It ranks the coming Friday, Saturday and Sunday for sailing a keelboat on Elliott Bay, Seattle (47.60, -122.36), and gives a short hourly story for each day. It only answers. It takes no actions.
+A small AI agent for learning agentic patterns. It answers one question: "Which day this weekend is best for sailing?" It ranks the weekend days left (Fri–Sun, or fewer if asked during the weekend) for sailing a keelboat on Elliott Bay, Seattle (47.60, -122.36), and gives a short hourly story for each day. It only answers. It takes no actions.
 
 The design is in `DESIGN.md`. Check it before changing the architecture.
 
@@ -24,7 +24,8 @@ Code decides pass/fail and the score. The LLM ranks, explains trade-offs and tel
 
 - **Location:** Elliott Bay, lat 47.60, lon -122.36. Timezone `America/Los_Angeles`.
 - **Forecast:** Open-Meteo, free, no API key, one call with `models=best_match`. It uses HRRR within ~48 hours and GFS beyond, on its own. Don't call HRRR directly.
-- **Confidence:** each forecast carries `lead_days = date − as_of`. 4+ days is an outlook, 1–3 days is a plan.
+- **Which days:** what's left of the weekend. Mon–Thu and Fri: Fri–Sun. Sat: Sat–Sun. Sun: Sunday only.
+- **Confidence:** each forecast carries `lead_days = date − as_of`. 4+ days is an outlook, 0–3 days is a plan.
 - **Hours:** each hour starting at or after sunrise and before sunset.
 - **Units:** US units everywhere. Wind in knots, temperature in °F, rain in inches. Ask Open-Meteo for these units directly; don't convert in our code. Put the unit in field names: `wind_kt`, `gust_kt`, `temp_f`, `rain_in`, `rain_prob_pct`, `cloud_pct`.
 - **Two views:** the LLM gets rounded values and compass directions (`wind_dir: "SSE"`, or `"calm"` below 3 kt). `score_day` uses the unrounded values, so rounding never crosses a limit.
@@ -72,4 +73,5 @@ Every step works from one `as_of` date passed through the agent, never its own c
 
 - Built: step 1. `sailing/forecast.py` (`get_forecast`, `fetch_day`, `parse_day`, `to_compass`) works live. Raw fixtures in `tests/fixtures/`: `openmeteo_2026-12-05.json` (dry, cold, light wind, lead 7) and `openmeteo_2026-11-29.json` (rain 10:00–13:00 splits the day, near-calm, lead 1).
 - Built: step 2. `config/sailing.json` (6 kt floor, comfort 1 at 8–14 kt), `sailing/scoring.py` (`score_hours`, `score_day`), "calm" below 3 kt in `forecast.py`. 48 tests pass.
-- Next: step 3, `get_weekend_dates`, then wire the tools into the agent loop and read the trace. Decide there: a code check that the final answer's verdicts match `score_day`.
+- In progress: step 3. `sailing/dates.py`, `sailing/agent_loop.py` (copied unchanged from the running coach) and `sailing/agent.py` written; 62 tests pass. First live run 2026-12-02 (as_of 2026-12-02): 7 tool calls in 3 model calls, ~$0.002, every verdict matched `score_day`.
+- Next: prompt fixes (no internal words like "plan-level", no raw scores in text), then decide `best_window` on no-go days, a code check that verdicts match `score_day`, live progress output, and a clear missing-key message.
