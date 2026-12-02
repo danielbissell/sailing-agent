@@ -15,7 +15,8 @@ Code decides pass/fail and the score. The LLM ranks, explains trade-offs and tel
   - `forecast.py`: `get_forecast(date, as_of)` against Open-Meteo.
   - `scoring.py`: `score_day(date)`, plain Python, reads `config/sailing.json`.
   - `agent_loop.py`: copied from `~/Projects/running-coach-infra/coach/agent_loop.py` (Tool, run_agent, tool-call cap, trace, output_schema).
-  - `agent.py`: wires the three tools into the loop.
+  - `agent.py`: wires the three tools into the loop, then runs the verdict check.
+  - `check.py`: confirms the final answer's verdicts, windows and weekend label match `score_day`.
 - `config/sailing.json`: hard limits, soft-score weights and verdict margins.
 - `tests/`: pytest, with saved forecast JSON in `tests/fixtures/`.
 - `infra/`: AWS CDK app in TypeScript (step 4).
@@ -74,4 +75,5 @@ Every step works from one `as_of` date passed through the agent, never its own c
 - Built: step 1. `sailing/forecast.py` (`get_forecast`, `fetch_day`, `parse_day`, `to_compass`) works live. Raw fixtures in `tests/fixtures/`: `openmeteo_2026-12-05.json` (dry, cold, light wind, lead 7) and `openmeteo_2026-11-29.json` (rain 10:00–13:00 splits the day, near-calm, lead 1).
 - Built: step 2. `config/sailing.json` (6 kt floor, comfort 1 at 8–14 kt), `sailing/scoring.py` (`score_hours`, `score_day`), "calm" below 3 kt in `forecast.py`. 48 tests pass.
 - In progress: step 3. `sailing/dates.py`, `sailing/agent_loop.py` (copied unchanged from the running coach) and `sailing/agent.py` written; 62 tests pass. First live run 2026-12-02 (as_of 2026-12-02): 7 tool calls in 3 model calls, ~$0.002, every verdict matched `score_day`.
-- Next: prompt fixes (no internal words like "plan-level", no raw scores in text), then decide `best_window` on no-go days, a code check that verdicts match `score_day`, live progress output, and a clear missing-key message.
+- Done 2026-12-02: plain-language prompt (no scores or internal words), `"unknown"` verdict and `"can't tell"` weekend, `sailing/check.py` checks the answer against `score_day` after the loop. Live runs passed for as_of 2026-12-02 (no go), 2026-09-02 (marginal) and 2026-07-11 (can't tell). 79 tests pass.
+- Next: a clear error when Open-Meteo has no forecast for a date (it covers about the last 3 months to 16 days ahead), "every claim must come from a tool result" in the prompt, decide `best_window` on no-go days, live progress output, a clear missing-key message. Then step 4 (Lambda + CDK).

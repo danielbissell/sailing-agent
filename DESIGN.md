@@ -150,11 +150,15 @@ A window's score is the average over its hours. Preference: warm with light wind
 
 Even on a bad weekend, still rank the days and say which is least bad.
 
+**When code has no verdict (added 2026-12-02).** If `score_day` fails for a day (for example, Open-Meteo has no forecast for that date), the verdict is `unknown` and `best_window` is null. The weekend is `can't tell` only if every day is `unknown`. `unknown` ranks last. Why: the first run on a past date (2026-07-11) had every tool fail, and the schema forced a verdict, so the LLM invented "marginal".
+
+**The verdict check (`sailing/check.py`).** After the loop, code compares the final answer with what `score_day` returned during the run: every day appears once with the right name, each verdict and `best_window` match exactly, the weekend label follows the rule, and the order follows verdict then score (near-ties within 0.05 may swap). Any mismatch is listed and the run fails (non-zero exit). The check doesn't judge the wording. This is the same idea as the running coach's constraint checker: the prompt asks, the code enforces.
+
 ## Output (structured JSON)
 
 ```json
 {
-  "weekend": "good weekend | marginal weekend | not a good weekend",
+  "weekend": "good weekend | marginal weekend | not a good weekend | can't tell",
   "headline": "...",
   "ranked": [
     { "rank": 1, "day": "Saturday", "date": "YYYY-MM-DD", "verdict": "go",

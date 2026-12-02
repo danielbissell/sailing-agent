@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import anthropic
 
 from sailing.agent_loop import Tool, run_agent
+from sailing.check import check_answer
 from sailing.dates import get_weekend_dates
 from sailing.forecast import get_forecast
 from sailing.scoring import score_day
@@ -32,13 +33,17 @@ How to work:
 
 Code decides; you explain:
 - Copy each day's verdict and best_window exactly from score_day. Never change a verdict.
-- weekend: "good weekend" if any day is "go"; otherwise "marginal weekend" if any day is "marginal"; otherwise "not a good weekend".
-- Rank by verdict (go, then marginal, then no go), then by score, highest first. Only if two scores are within 0.05 may you swap them, and that day's summary must say why.
+- If score_day fails for a day, that day's verdict is "unknown" and its best_window is null. Never guess a verdict. Don't retry a call that already failed with the same date.
+- weekend: "good weekend" if any day is "go"; otherwise "marginal weekend" if any day is "marginal"; otherwise "can't tell" if every day is "unknown"; otherwise "not a good weekend".
+- Rank by verdict (go, then marginal, then no go, then unknown), then by score, highest first. Only if two scores are within 0.05 may you swap them, and that day's summary must say why.
 - Even on a bad weekend, rank every day and say in the headline which is least bad.
 
-Each summary is 1 to 3 short sentences telling the day's hourly story from get_forecast: when the wind fills in and dies, its speed and direction, when rain arrives, and the temperature. Say "calm" when the forecast does. Use plain times ("around 11"). For example: "Wind picks up around 11 at 12-15 kt from the south, dies off by 2. Rain arrives about 1, so go early. Around 50°F."
+Write for the sailor, in plain words:
+- The headline is one sentence: the best day and why, or on a bad weekend, the least bad day and why.
+- Each summary is 1 to 3 short sentences telling the day's hourly story from get_forecast: when the wind fills in and dies, its speed and direction, when rain arrives, and the temperature. Say "calm" when the forecast does. Use plain times ("around 11"). For example: "Wind picks up around 11 at 12-15 kt from the south, dies off by 2. Rain arrives about 1, so go early. Around 50°F."
+- Never mention scores, tool names, field names, or the words "lead_days", "outlook" or "plan". Those are for you, not the sailor.
 
-Confidence comes from lead_days: 4 or more is an outlook, so say the timing will likely change; 0 to 3 is a plan. 0 means today.
+How far ahead: lead_days is the number of days from today (0 is today, 1 is tomorrow). If it is 4 or more, end that day's summary with a short plain warning, such as "It's 4 days out, so the timing will likely change." If it is 3 or less, add nothing about reliability.
 
 Use knots and °F. If a tool returns an error, say so in that day's summary and don't invent numbers."""
 
@@ -53,7 +58,8 @@ NO_INPUT = {"type": "object", "properties": {}, "required": [], "additionalPrope
 OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
-        "weekend": {"type": "string", "enum": ["good weekend", "marginal weekend", "not a good weekend"]},
+        "weekend": {"type": "string",
+                    "enum": ["good weekend", "marginal weekend", "not a good weekend", "can't tell"]},
         "headline": {"type": "string"},
         "ranked": {
             "type": "array",
@@ -63,7 +69,7 @@ OUTPUT_SCHEMA = {
                     "rank": {"type": "integer"},
                     "day": {"type": "string", "enum": ["Friday", "Saturday", "Sunday"]},
                     "date": {"type": "string", "format": "date"},
-                    "verdict": {"type": "string", "enum": ["go", "marginal", "no go"]},
+                    "verdict": {"type": "string", "enum": ["go", "marginal", "no go", "unknown"]},
                     "best_window": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                     "summary": {"type": "string"},
                 },
@@ -77,8 +83,18 @@ OUTPUT_SCHEMA = {
 }
 
 
-def build_tools(as_of: str) -> list[Tool]:
-    """as_of is fixed here by code. The LLM only ever passes a date."""
+def build_tools(as_of: str, scores: dict | None = None) -> list[Tool]:
+    """as_of is fixed here by code. The LLM only ever passes a date.
+
+    If scores is given, every successful score_day result is saved in it (date -> result),
+    so the verdict check can compare the final answer with what code decided.
+    """
+    def scored(date):
+        result = score_day(date)
+        if scores is not None:
+            scores[date] = result
+        return result
+
     return [
         Tool("get_weekend_dates",
              "The weekend days to rank, starting from today. Call this first.",
@@ -90,7 +106,7 @@ def build_tools(as_of: str) -> list[Tool]:
         Tool("score_day",
              "The verdict (go, marginal, no go), score, best 2-hour window and reasons for one day. "
              "Computed by code from fixed limits. Copy the verdict and best_window exactly.",
-             DATE_INPUT, lambda date: score_day(date)),
+             DATE_INPUT, scored),
     ]
 
 
@@ -100,19 +116,27 @@ def today_in_seattle() -> str:
 
 
 def run(as_of: str | None = None, client=None):
-    """The entry point. The only place that reads the clock."""
+    """The entry point. The only place that reads the clock.
+
+    Returns (answer, result, problems). problems lists every way the answer
+    disagrees with score_day; an empty list means the answer passed the check.
+    """
     as_of = as_of or today_in_seattle()
     weekday = WEEKDAYS[Date.fromisoformat(as_of).weekday()]
+    scores = {}  # filled in by the score_day tool as the LLM calls it
     result = run_agent(
         client or anthropic.Anthropic(),  # reads ANTHROPIC_API_KEY from the environment
         model=MODEL,
         system=SYSTEM,
         prompt=f"Today is {weekday}, {as_of}. Which day this weekend is best for sailing?",
-        tools=build_tools(as_of),
+        tools=build_tools(as_of, scores),
         max_tool_calls=10,  # 1 for dates + 3 forecasts + 3 scores = 7 at most
         output_schema=OUTPUT_SCHEMA,
     )
-    return json.loads(result.text), result
+    answer = json.loads(result.text)
+    # After the loop: code checks the LLM's answer against what score_day decided.
+    problems = check_answer(answer, get_weekend_dates(as_of)["days"], scores)
+    return answer, result, problems
 
 
 if __name__ == "__main__":
@@ -120,7 +144,7 @@ if __name__ == "__main__":
     parser.add_argument("--as-of", help="YYYY-MM-DD (default: today in Seattle)")
     args = parser.parse_args()
 
-    answer, result = run(args.as_of)
+    answer, result, problems = run(args.as_of)
     print("=== trace ===")
     for i, step in enumerate(result.trace, 1):
         status = "ok" if step["ok"] else f"ERROR {step['error']}"
@@ -128,3 +152,10 @@ if __name__ == "__main__":
     print(f"\nmodel calls: {result.model_calls}, tokens in/out: {result.input_tokens}/{result.output_tokens}")
     print("\n=== answer ===")
     print(json.dumps(answer, indent=2, ensure_ascii=False))
+    print("\n=== check ===")
+    if problems:
+        print("FAILED: the answer disagrees with score_day:")
+        for p in problems:
+            print(f"- {p}")
+        raise SystemExit(1)  # fail loudly: a non-zero exit code
+    print("passed: every verdict, window and the weekend label match score_day")
