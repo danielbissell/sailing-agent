@@ -1,1 +1,1 @@
-anthropic
+anthropic==2.14.0  # the version tested locally; Lambda gets exactly this

@@ -20,3 +20,7 @@ cdk.out/
 
 # macOS
 .DS_Store
+
+# Lambda package built by scripts/build_lambda.sh
+build/
+out.json
