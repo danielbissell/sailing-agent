@@ -10,6 +10,7 @@ can run it on a saved JSON fixture.
 Run live:  python -m sailing.forecast 2026-12-05 --as-of 2026-11-28
 """
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date as Date
@@ -74,8 +75,26 @@ def _download(date: str) -> dict:
         "precipitation_unit": "inch",
         "start_date": date, "end_date": date,
     }
-    with urllib.request.urlopen(f"{URL}?{urllib.parse.urlencode(params)}", timeout=15) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(f"{URL}?{urllib.parse.urlencode(params)}", timeout=15) as resp:
+            return json.load(resp)
+    # Turn raw HTTP errors into messages the LLM can pass on to the sailor.
+    except urllib.error.HTTPError as e:
+        if e.code == 400:
+            raise ValueError(f"Open-Meteo has no forecast for {date} ({_reason(e)}). "
+                             f"It covers roughly the last 3 months to 16 days ahead.") from e
+        raise ValueError(f"Open-Meteo returned an error for {date}: HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ValueError(f"Couldn't reach Open-Meteo for {date}; the forecast service may be down. "
+                         f"Try again later.") from e
+
+
+def _reason(error) -> str:
+    """Open-Meteo explains a rejected request as {"error": true, "reason": "..."}."""
+    try:
+        return json.load(error).get("reason") or "no reason given"
+    except Exception:
+        return "no reason given"
 
 
 def parse_day(payload: dict, date: str) -> dict:

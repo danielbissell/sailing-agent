@@ -1,9 +1,49 @@
 import copy
+import io
+import urllib.error
 
 import pytest
 
+import sailing.forecast as forecast
 from sailing.forecast import fetch_day, get_forecast, parse_day, to_compass
 from tests.conftest import load_fixture
+
+
+# --- errors the LLM can explain ---------------------------------------------
+
+def fail_with(monkeypatch, error):
+    def urlopen(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(forecast.urllib.request, "urlopen", urlopen)
+
+
+def test_date_out_of_range_gives_a_clear_error(monkeypatch):
+    body = io.BytesIO(b'{"error": true, "reason": "Parameter start_date is out of allowed range"}')
+    fail_with(monkeypatch, urllib.error.HTTPError("url", 400, "Bad Request", {}, body))
+    with pytest.raises(ValueError) as e:
+        fetch_day("2026-07-11")
+    assert "no forecast for 2026-07-11" in str(e.value)
+    assert "out of allowed range" in str(e.value)        # Open-Meteo's own reason
+    assert "last 3 months to 16 days ahead" in str(e.value)
+
+
+def test_400_without_a_json_body_still_reads_clearly(monkeypatch):
+    fail_with(monkeypatch, urllib.error.HTTPError("url", 400, "Bad Request", {}, io.BytesIO(b"oops")))
+    with pytest.raises(ValueError, match="no reason given"):
+        fetch_day("2026-07-11")
+
+
+def test_server_error_names_the_status(monkeypatch):
+    fail_with(monkeypatch, urllib.error.HTTPError("url", 503, "Unavailable", {}, io.BytesIO(b"")))
+    with pytest.raises(ValueError, match="HTTP 503"):
+        fetch_day("2026-12-05")
+
+
+@pytest.mark.parametrize("error", [urllib.error.URLError("timed out"), TimeoutError()])
+def test_unreachable_service_says_so(monkeypatch, error):
+    fail_with(monkeypatch, error)
+    with pytest.raises(ValueError, match="Couldn't reach Open-Meteo"):
+        fetch_day("2026-12-05")
 
 
 # --- parse_day: reshaping and the daylight filter ---------------------------
