@@ -196,6 +196,10 @@ It's winter, so live data is almost always cold and "no go". Tests need data tha
 - **Hand-made edge cases**, one rule each: warm/dry/12 kt (go), warm/dry/8 kt (light wind is fine), dry morning then rain at 1 pm (morning window), every other hour wet (no 2-hour dry stretch), 19 kt with gusts 23 (marginal), a single gust of 26 (fails).
 - **Real December days**, to test "not a good weekend, here's the least bad day".
 
+## Known limits
+
+**Explaining near-ties.** On a calm weekend every day's wind comfort is 0, so warmth alone separates the days (a 0.01 difference for 1°F). `score_day` returns only the score, not what drove it, so the LLM can't see the real reason and tends to invent one ("more wind", "drier"). The thinking summaries showed this on 2026-12-02. A prompt rule ("every claim must come from the tool results") made the day summaries honest, but not the headline's reason. Real fixes, if it matters: have `score_day` return the parts of the score (warmth, wind comfort), or let the LLM reorder near-ties by its own reading of the data. Not done: it only affects the order of near-equal days, and the verdicts are right.
+
 ## Later (v2+, not now)
 
 **User feedback.** A thumbs up/down on each day. Two ways to use it:
